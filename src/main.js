@@ -149,7 +149,7 @@ app.innerHTML = `
       </article>
     </section>
 
-    <footer>ROBOT INSPECTOR <span>·</span> Panel web v1.1 <span>·</span> Prototipo académico</footer>
+    <footer>ROBOT INSPECTOR <span>·</span> Panel web v1.2 <span>·</span> Prototipo académico</footer>
   </main>
 </div>
 `;
@@ -168,10 +168,19 @@ function escapeHTML(value) {
 
 function formatDate(value) {
   if (!value) return 'Fecha no disponible';
+
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Fecha no disponible';
+
+  if (Number.isNaN(date.getTime())) {
+    return 'Fecha no disponible';
+  }
+
   return date.toLocaleString('es-PE');
 }
+
+// ============================================
+// COMPROBAR CONEXIÓN CON LA API
+// ============================================
 
 async function checkApi() {
   const button = $('#refresh');
@@ -184,6 +193,7 @@ async function checkApi() {
   try {
     const response = await fetch(`${API_BASE}/api/estado`);
     data = await response.json();
+
     ok = response.ok &&
       data.servidor === 'Activo' &&
       data.baseDatos === 'Conectada';
@@ -205,8 +215,13 @@ async function checkApi() {
   button.textContent = '↻ Actualizar';
 }
 
+// ============================================
+// CARGAR HISTORIAL DE INSPECCIONES
+// ============================================
+
 async function loadInspections() {
   const history = $('#inspection-history');
+
   history.innerHTML = '<p class="muted-text">Consultando historial...</p>';
 
   try {
@@ -226,24 +241,67 @@ async function loadInspections() {
       return;
     }
 
-    history.innerHTML = inspections.map((item) => `
-      <div class="inspection-item">
-        <div class="inspection-item-top">
-          <strong>${escapeHTML(item.nombre)}</strong>
-          <span class="inspection-status">${escapeHTML(item.estado || 'Registrada')}</span>
+    history.innerHTML = inspections.map((item) => {
+      const estado = item.estado || 'Registrada';
+      const enCurso = estado.toLowerCase() === 'en curso';
+
+      const botonFinalizar = enCurso
+        ? `
+          <button
+            type="button"
+            class="small-button finish-inspection"
+            data-id="${escapeHTML(item.id)}"
+          >
+            Finalizar inspección
+          </button>
+        `
+        : '';
+
+      return `
+        <div class="inspection-item">
+          <div class="inspection-item-top">
+            <strong>${escapeHTML(item.nombre || 'Inspección')}</strong>
+            <span class="inspection-status">${escapeHTML(estado)}</span>
+          </div>
+
+          <p class="inspection-place">
+            ${escapeHTML(item.lugar || 'Lugar no especificado')}
+          </p>
+
+          <p class="inspection-date">
+            <strong>Inicio:</strong>
+            ${escapeHTML(formatDate(item.fecha_inicio))}
+          </p>
+
+          <p class="inspection-date">
+            <strong>Finalización:</strong>
+            ${escapeHTML(formatDate(item.fecha_fin))}
+          </p>
+
+          ${item.observaciones
+            ? `<p class="inspection-notes">${escapeHTML(item.observaciones)}</p>`
+            : ''}
+
+          <div class="inspection-actions">
+            ${botonFinalizar}
+          </div>
         </div>
-        <p class="inspection-place">${escapeHTML(item.lugar)}</p>
-        <p class="inspection-date">${escapeHTML(formatDate(item.fecha_inicio))}</p>
-        ${item.observaciones
-          ? `<p class="inspection-notes">${escapeHTML(item.observaciones)}</p>`
-          : ''}
-      </div>
-    `).join('');
+      `;
+    }).join('');
+
   } catch (error) {
+    console.error('Error al cargar inspecciones:', error);
+
     history.innerHTML = `
-      <p class="form-error">No se pudo cargar el historial. Comprueba la conexión y actualiza.</p>`;
+      <p class="form-error">
+        No se pudo cargar el historial. Comprueba la conexión y actualiza.
+      </p>`;
   }
 }
+
+// ============================================
+// REGISTRAR NUEVA INSPECCIÓN
+// ============================================
 
 $('#inspection-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -278,24 +336,107 @@ $('#inspection-form').addEventListener('submit', async (event) => {
     const result = await response.json();
 
     if (!response.ok || !result.correcto) {
-      throw new Error(result.detalle?.message || result.error || 'No se pudo registrar');
+      throw new Error(
+        result.detalle?.message ||
+        result.error ||
+        result.mensaje ||
+        'No se pudo registrar'
+      );
     }
 
     message.textContent = '¡Inspección registrada correctamente!';
     message.className = 'form-message form-success';
+
     form.reset();
+
     await loadInspections();
+
   } catch (error) {
+    console.error('Error al registrar inspección:', error);
+
     message.textContent = `Error: ${error.message}`;
     message.className = 'form-message form-error';
+
   } finally {
     button.disabled = false;
     button.textContent = '+ Registrar inspección';
   }
 });
 
-$('#refresh').addEventListener('click', checkApi);
+// ============================================
+// FINALIZAR INSPECCIÓN
+// ============================================
+
+$('#inspection-history').addEventListener('click', async (event) => {
+  const button = event.target.closest('.finish-inspection');
+
+  if (!button) return;
+
+  const inspeccionId = button.dataset.id;
+
+  if (!inspeccionId) {
+    alert('No se encontró el ID de la inspección.');
+    return;
+  }
+
+  const confirmar = confirm(
+    '¿Deseas finalizar esta inspección? Esta acción registrará la fecha de finalización.'
+  );
+
+  if (!confirmar) return;
+
+  button.disabled = true;
+  button.textContent = 'Finalizando...';
+
+  try {
+    const response = await fetch(
+      `${API_BASE}/api/inspecciones/${encodeURIComponent(inspeccionId)}/finalizar`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        }
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok || !result.correcto) {
+      throw new Error(
+        result.error ||
+        result.mensaje ||
+        'No se pudo finalizar la inspección'
+      );
+    }
+
+    alert(result.mensaje || 'Inspección finalizada correctamente.');
+
+    await loadInspections();
+
+  } catch (error) {
+    console.error('Error al finalizar inspección:', error);
+
+    alert(`Error: ${error.message}`);
+
+    button.disabled = false;
+    button.textContent = 'Finalizar inspección';
+  }
+});
+
+// ============================================
+// BOTONES DE ACTUALIZACIÓN
+// ============================================
+
+$('#refresh').addEventListener('click', async () => {
+  await checkApi();
+  await loadInspections();
+});
+
 $('#reload-inspections').addEventListener('click', loadInspections);
+
+// ============================================
+// INICIAR DASHBOARD
+// ============================================
 
 checkApi();
 loadInspections();
